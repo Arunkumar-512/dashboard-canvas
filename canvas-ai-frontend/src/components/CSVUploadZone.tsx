@@ -70,10 +70,17 @@ export default function CSVUploadZone({
 
     formData.append('file', file);
 
+    // Dynamic base URL resolution using Next.js / Vite env variables with fallback
+    const API_BASE_URL = (
+      process.env.NEXT_PUBLIC_API_URL ||
+      process.env.VITE_API_URL ||
+      'http://localhost:8000'
+    ).replace(/\/+$/, '');
+
     try {
 
       const res = await fetch(
-        'http://localhost:8000/api/upload',
+        `${API_BASE_URL}/api/upload`,
         {
           method: 'POST',
           body: formData,
@@ -81,8 +88,9 @@ export default function CSVUploadZone({
       );
 
       if (!res.ok) {
+        const errText = await res.text();
         throw new Error(
-          'Upload failed.'
+          errText || `Upload failed with status ${res.status}.`
         );
       }
 
@@ -100,12 +108,12 @@ export default function CSVUploadZone({
         data.preview
       );
 
-    } catch (err) {
+    } catch (err: any) {
 
       setStatus({
         type: 'error',
         message:
-          'Failed to upload dataset.',
+          err?.message || 'Failed to upload dataset.',
       });
     }
   };
