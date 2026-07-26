@@ -17,7 +17,12 @@ from agent_engine import ask_data_agent_with_correction
 import executor 
 
 app = FastAPI()
-
+origins = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://dashboard-canvas.vercel.app",  # Replace with your actual Vercel domain
+    "*"  # Use "*" temporarily during testing, but specify exact domains in production
+]
 # Enable clean CORS communication between Next.js and FastAPI ports
 app.add_middleware(
     CORSMiddleware,
@@ -25,6 +30,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+   
 )
 # ⚡ UPDATE: Expand your incoming data layout validation framework
 class PromptRequest(BaseModel):

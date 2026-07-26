@@ -117,214 +117,146 @@ export default function Home() {
     }
   }, []);
 
-  const handlePromptSubmit = async (
-    prompt: string
-  ) => {
+  const handlePromptSubmit = async (prompt: string) => {
+  setIsLoading(true);
+  setLogs([]);
+  localStorage.removeItem('active_logs_cache');
 
-    setIsLoading(true);
+  let currentActiveLayout = null;
+  const cachedCanvas = localStorage.getItem('active_canvas_cache');
 
-    setLogs([]);
+  if (cachedCanvas) {
+    try {
+      currentActiveLayout = JSON.parse(cachedCanvas);
+    } catch (e) {
+      console.error('Failed to parse canvas cache:', e);
+    }
+  }
 
-    localStorage.removeItem(
-      'active_logs_cache'
-    );
+  // Define base URL using Next.js / Vite environment variables with localhost fallback
+  const API_BASE_URL =
+    process.env.NEXT_PUBLIC_API_URL ||
+    process.env.VITE_API_URL ||
+    'http://localhost:8000';
 
-    let currentActiveLayout = null;
+  // Clean trailing slashes to prevent double slashes
+  const formattedBaseUrl = API_BASE_URL.replace(/\/+$/, '');
 
-    const cachedCanvas =
-      localStorage.getItem(
-        'active_canvas_cache'
-      );
+  try {
+    const response = await fetch(`${formattedBaseUrl}/api/analyze`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt,
+        currentLayout: currentActiveLayout,
+      }),
+    });
 
-    if (cachedCanvas) {
-      try {
-        currentActiveLayout =
-          JSON.parse(cachedCanvas);
-      } catch (e) {
-        console.error(
-          'Failed to parse canvas cache:',
-          e
-        );
-      }
+    // Catch non-200 HTTP statuses (e.g. 500, 502 Bad Gateway, 404)
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`HTTP Error ${response.status}: ${errorText || response.statusText}`);
     }
 
-    try {
+    if (!response.body) return;
 
-      const response = await fetch(
-        'http://localhost:8000/api/analyze',
-        {
-          method: 'POST',
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let finished = false;
+    let buffer = '';
+    let trackingLogs: LogLine[] = [];
 
-          headers: {
-            'Content-Type': 'application/json',
-          },
+    while (!finished) {
+      const { value, done } = await reader.read();
+      finished = done;
 
-          body: JSON.stringify({
-            prompt,
-            currentLayout:
-              currentActiveLayout,
-          }),
-        }
-      );
+      if (value) {
+        buffer += decoder.decode(value, { stream: !finished });
+        
+        // Handle both standard SSE \n\n and Windows \r\n\r\n delims
+        const lines = buffer.split(/\r?\n\r?\n/);
+        buffer = lines.pop() || '';
 
-      if (!response.body) return;
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          
+          if (trimmedLine.startsWith('data: ')) {
+            const rawData = trimmedLine.replace(/^data:\s*/, '').trim();
+            if (!rawData) continue;
 
-      const reader =
-        response.body.getReader();
+            // Safe JSON parsing wrapper
+            try {
+              const parsed = JSON.parse(rawData);
 
-      const decoder =
-        new TextDecoder();
+              if (parsed.type === 'final_result') {
+                const payload = parsed.payload;
+                const extractedLayout = payload.layout || payload.ui_layout || {
+                  canvasTitle: 'Executive Data Canvas',
+                  widgets: [],
+                };
 
-      let finished = false;
-
-      let buffer = '';
-
-      let trackingLogs: LogLine[] = [];
-
-      while (!finished) {
-
-        const { value, done } =
-          await reader.read();
-
-        finished = done;
-
-        if (value) {
-
-          buffer += decoder.decode(value, {
-            stream: !finished,
-          });
-
-          const lines =
-            buffer.split('\n\n');
-
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-
-            if (
-              line.startsWith('data: ')
-            ) {
-
-              const rawData =
-                line
-                  .replace('data: ', '')
-                  .trim();
-
-              if (!rawData) continue;
-
-              const parsed =
-                JSON.parse(rawData);
-
-              if (
-                parsed.type ===
-                'final_result'
-              ) {
-
-                const payload =
-                  parsed.payload;
-
-                const extractedLayout =
-                  payload.layout ||
-                  payload.ui_layout || {
-                    canvasTitle:
-                      'Executive Data Canvas',
-                    widgets: [],
-                  };
-
-                setCanvasData(
-                  extractedLayout
-                );
-
-                setExecutionData(
-                  payload.data || []
-                );
+                setCanvasData(extractedLayout);
+                setExecutionData(payload.data || []);
 
                 localStorage.setItem(
                   'active_canvas_cache',
-                  JSON.stringify(
-                    extractedLayout
-                  )
+                  JSON.stringify(extractedLayout)
                 );
-
                 localStorage.setItem(
                   'active_execution_data_cache',
-                  JSON.stringify(
-                    payload.data || []
-                  )
+                  JSON.stringify(payload.data || [])
                 );
 
                 setHistory((prev) => {
-
                   const updatedHistory = [
                     {
                       prompt,
-
-                      canvasData:
-                        extractedLayout,
-
-                      executionData:
-                        payload.data || [],
-
-                      timestamp:
-                        new Date().toLocaleTimeString(
-                          [],
-                          {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          }
-                        ),
+                      canvasData: extractedLayout,
+                      executionData: payload.data || [],
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
                     },
-
                     ...prev,
                   ];
 
                   localStorage.setItem(
                     'dashboard_history_cache',
-                    JSON.stringify(
-                      updatedHistory
-                    )
+                    JSON.stringify(updatedHistory)
                   );
-
                   return updatedHistory;
                 });
-
               } else {
-
                 trackingLogs = [
                   ...trackingLogs,
                   {
                     type: parsed.type,
-                    content:
-                      parsed.content,
+                    content: parsed.content,
                   },
                 ];
 
                 setLogs(trackingLogs);
-
                 localStorage.setItem(
                   'active_logs_cache',
-                  JSON.stringify(
-                    trackingLogs
-                  )
+                  JSON.stringify(trackingLogs)
                 );
               }
+            } catch (jsonErr) {
+              console.warn('Skipped malformed SSE payload line:', rawData, jsonErr);
             }
           }
         }
       }
-
-    } catch (err) {
-
-      console.error(
-        'Streaming error:',
-        err
-      );
-
-    } finally {
-
-      setIsLoading(false);
     }
-  };
+  } catch (err) {
+    console.error('Streaming error:', err);
+  } finally {
+    setIsLoading(false);
+  }
+};
 
   const handleResetWorkspace = () => {
 
